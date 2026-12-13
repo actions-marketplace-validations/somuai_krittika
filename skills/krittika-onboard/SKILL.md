@@ -8,7 +8,7 @@ description: >-
 
 # `/krittika-onboard` — Critical Startup Q&A & Feedback Loop
 
-Never guess user intent, performance budgets, or repo policy. On first run — or at the start of a new task when `krittika setup --show` is unset or stale — ask these **6 critical questions** (using `ask_question` in interactive harnesses or `krittika setup` flags):
+Never guess user intent, performance budgets, or repo policy. On first run — or at the start of a new task when `krittika setup --show` is unset or stale — verify environment health (`krittika doctor`) and ask these **6 critical questions** (using `ask_question` in interactive harnesses or `krittika setup` flags):
 
 ## The 6 Critical Startup Questions
 
@@ -22,8 +22,20 @@ Never guess user intent, performance budgets, or repo policy. On first run — o
    - Zero sleep-based retry/poll loops
 4. **Proof & Verification Standard (`--test-cmd`):** What exact test command proves `Red-on-Base -> Green-on-Patch`, and should `--protect-workflows` / `--protect-lockfiles` be enforced?
 5. **Environment & Network Constraints:** Are there local proxy overrides (`NO_PROXY=127.0.0.1,localhost`), Python/Node version pins, or mandatory `.git/hooks/pre-push` (`krittika install-hooks`)?
-6. **Post-Task Feedback Loop (`krittika feedback`):** After delivering the PR/fix, ask the user for a `1-5` rating, outcome (`accepted` / `revised` / `rejected`), and one concrete lesson, then persist it:
-   ```bash
-   krittika feedback --rating 5 --outcome accepted --lesson "<lesson>" --repo owner/name --pr-number 123
-   ```
-   On every future run, `krittika setup --show` surfaces recent `feedback_events` so past mistakes are never repeated.
+6. **Post-Task Feedback Loop (`krittika feedback`):** After delivering the PR/fix, ask the user for a `1-5` rating, outcome (`accepted` / `revised` / `rejected`), and one concrete lesson, then persist it.
+
+## Deterministic Persistence & Feedback Commands
+
+```bash
+# Inspect saved profile and recent feedback lessons
+krittika setup --show
+
+# Persist startup answers to .krittika/ledger.db
+krittika setup --author <github_user> --max-files 4 --max-added-lines 150 --max-callers 20 \
+  --perf-budget "no-blocking-io-in-hot-path" --test-cmd "<pytest_or_test_cmd>"
+
+# Capture post-task feedback so future runs never repeat mistakes
+krittika feedback --rating 5 --outcome accepted --lesson "<lesson>" --repo owner/name --pr-number 123
+```
+
+On every future run, `krittika setup --show` surfaces recent `feedback_events` before any code is touched.
