@@ -2,12 +2,13 @@
 
 Follow these deterministic gates for every open-source issue, bugfix, or PR update:
 
-1. **Pre-Flight Issue Screening (`check-repo`)**
+1. **Pre-Flight Issue Screening (`check-repo` & `guidelines`)**
    Run before cloning or editing:
    ```bash
    krittika-gate check-repo --repo <owner/name> --issue <N>
+   krittika guidelines --repo-dir . --include-snippets
    ```
-   Abort immediately if exit code is non-zero.
+   Always read `CONTRIBUTING.md` (following symlinks like `docs/contributing.md`), `AGENTS.md`, and `.github/PULL_REQUEST_TEMPLATE.md`. Abort immediately if either command exits non-zero.
 
 2. **Negative Proof (`krittika prove`)**
    Enforce `Red-on-Base -> Green-on-Patch` in an isolated worktree:

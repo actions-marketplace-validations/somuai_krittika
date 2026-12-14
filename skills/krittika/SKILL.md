@@ -18,12 +18,14 @@ Follow these mandatory gates for every open-source issue, bugfix, or PR review u
    ```
 2. Load saved profile and past user feedback (`krittika setup --show`). If unset or starting a new repo/task, run **`/krittika-onboard`** to ask the 6 critical questions (identity/policy, blast-radius budget, performance/latency budget, verification command, environment constraints, feedback preference) and persist them via `krittika setup`.
 
-## 1. Pre-Flight Screening (`check-repo`)
-Before cloning or editing a repository, run:
-```bash
-krittika-gate check-repo --repo <owner/name> --issue <N>
-```
-If exit code != `0` (`BLOCK` or `ESCALATE_MANUAL_REVIEW`), abort that target immediately.
+## 1. Pre-Flight Screening (`check-repo` & `guidelines`)
+Before cloning or editing a repository:
+1. Run `krittika-gate check-repo --repo <owner/name> --issue <N>`. If exit code != `0`, abort immediately.
+2. **MANDATORY — Read Repo Contributing Guidelines:** After cloning/checking out, run:
+   ```bash
+   krittika guidelines --repo-dir . --include-snippets
+   ```
+   And read `CONTRIBUTING.md` (following any symlinks like `docs/contributing.md`), `AGENTS.md`, and `.github/PULL_REQUEST_TEMPLATE.md`. If `krittika guidelines` exits `2` (e.g. repo does not accept external contributions like `pydantic/pydantic`), abort immediately.
 
 ## 2. Blast-Radius & Performance Gate
 Measure AST caller fanout before and after editing:

@@ -16,7 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Sequence, Union
 
+from krittika.guidelines import check_guideline_text
 from krittika.ledger import DEFAULT_MIN_RATE_LIMIT, KrittikaLedger, RateLimitExceededError
+
+NO_EXTERNAL_PR_REPOS = frozenset({"pydantic/pydantic"})
 
 REPRO_RE = re.compile(
     r"(Traceback \(most recent call last\)|AssertionError|TypeError|"
@@ -330,9 +333,28 @@ def scout_repos(
 
     try:
         for repo in repos:
+            if repo.lower() in NO_EXTERNAL_PR_REPOS:
+                skipped_repos.append({"repo": repo, "reason": "external_contributions_disabled"})
+                continue
             if active_ledger is not None and active_ledger.is_repo_open(repo):
                 skipped_repos.append({"repo": repo, "reason": "circuit_breaker_open"})
                 continue
+            try:
+                contrib = _fetch_github_json(
+                    f"https://api.github.com/repos/{repo}/contents/CONTRIBUTING.md",
+                    token=tok,
+                    ledger=active_ledger,
+                    min_rate_limit=min_rate_limit,
+                )
+                if isinstance(contrib, dict) and isinstance(contrib.get("content"), str):
+                    import base64
+
+                    decoded = base64.b64decode(contrib["content"]).decode("utf-8", errors="replace")
+                    if not check_guideline_text(decoded)["eligible"]:
+                        skipped_repos.append({"repo": repo, "reason": "external_contributions_disabled"})
+                        continue
+            except (OSError, urllib.error.URLError, ValueError, RuntimeError):
+                contrib = None
 
             open_prs_count = 0
             if author:
