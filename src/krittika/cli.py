@@ -601,6 +601,12 @@ def build_parser() -> argparse.ArgumentParser:
     blast_cmd.add_argument("--max-callers", type=int, default=None, help="Max allowed caller references.")
     blast_cmd.add_argument("--max-files", type=int, default=None, help="Max allowed changed files.")
     blast_cmd.add_argument("--max-added-lines", type=int, default=None, help="Max allowed added lines.")
+    blast_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger for saved profile defaults (default: .krittika/ledger.db).",
+    )
 
     doctor_cmd = sub.add_parser(
         "doctor",
@@ -619,15 +625,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Save or inspect critical startup onboarding preferences (budgets, perf, test cmd).",
     )
     setup_cmd.add_argument("--author", default=None, help="GitHub author handle.")
-    setup_cmd.add_argument("--max-files", type=int, default=4, help="Default max changed files budget.")
-    setup_cmd.add_argument("--max-added-lines", type=int, default=150, help="Default max added lines budget.")
-    setup_cmd.add_argument("--max-callers", type=int, default=20, help="Default max AST caller fanout.")
+    setup_cmd.add_argument(
+        "--max-files", type=int, default=None, help="Default max changed files budget (default: 4)."
+    )
+    setup_cmd.add_argument(
+        "--max-added-lines",
+        type=int,
+        default=None,
+        help="Default max added lines budget (default: 150).",
+    )
+    setup_cmd.add_argument(
+        "--max-callers", type=int, default=None, help="Default max AST caller fanout (default: 20)."
+    )
     setup_cmd.add_argument(
         "--perf-budget",
-        default="no-blocking-io-in-hot-path",
-        help="Performance/latency constraint for patches.",
+        default=None,
+        help="Performance/latency constraint for patches (default: no-blocking-io-in-hot-path).",
     )
     setup_cmd.add_argument("--test-cmd", default=None, help="Default regression test command.")
+    setup_cmd.add_argument(
+        "--merge",
+        action="store_true",
+        help="Merge provided flags into existing profile instead of overwriting unset fields (default).",
+    )
+    setup_cmd.add_argument(
+        "--replace",
+        action="store_true",
+        help="Replace existing profile with defaults plus provided flags instead of merging.",
+    )
     setup_cmd.add_argument("--show", action="store_true", help="Show saved onboarding profile & feedback.")
     setup_cmd.add_argument(
         "--ledger-db",
@@ -660,6 +685,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_DEFAULT_SETUP_PROFILE: dict[str, Any] = {
+    "author": None,
+    "max_files": 4,
+    "max_added_lines": 150,
+    "max_callers": 20,
+    "perf_budget": "no-blocking-io-in-hot-path",
+    "test_cmd": None,
+}
+
+
 def _run_doctor(args: argparse.Namespace) -> int:
     """Verify krittika, krittika-gate, git, installed skills, and SQLite ledger health."""
     gate_bin = _resolve_gate_bin(args.gate_bin)
@@ -677,11 +712,13 @@ def _run_doctor(args: argparse.Namespace) -> int:
     )
 
     ledger_ok = False
+    feedback_summary: Optional[dict[str, Any]] = None
     try:
         from krittika.ledger import KrittikaLedger
 
         with KrittikaLedger(args.ledger_db) as ledger:
             ledger.get_metrics()
+            feedback_summary = ledger.get_feedback_summary(limit=5)
         ledger_ok = True
     except Exception:
         ledger_ok = False
@@ -696,6 +733,8 @@ def _run_doctor(args: argparse.Namespace) -> int:
         "ledger_ok": ledger_ok,
         "installed_skills_count": len(installed_skills),
         "installed_skills": installed_skills,
+        "feedback_summary": feedback_summary,
+        "tuning_suggestions": feedback_summary["tuning_suggestions"] if feedback_summary else [],
         "remediation": (
             None if healthy else "Run: uv tool install --force git+https://github.com/somuai/krittika.git"
         ),
@@ -787,6 +826,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
     if args.command == "blast-radius":
         from krittika.blast_radius import run_blast_radius
+        from krittika.ledger import KrittikaLedger
+
+        if any(getattr(args, k) is None for k in ("max_callers", "max_files", "max_added_lines")):
+            db_path = args.ledger_db
+            if not db_path.exists() and db_path == Path(".krittika/ledger.db"):
+                candidate = args.repo_dir / ".krittika/ledger.db"
+                if candidate.exists():
+                    db_path = candidate
+            if db_path.exists():
+                with KrittikaLedger(db_path) as ledger:
+                    profile = ledger.get_profile() or {}
+                if args.max_callers is None and profile.get("max_callers") is not None:
+                    args.max_callers = int(profile["max_callers"])
+                if args.max_files is None and profile.get("max_files") is not None:
+                    args.max_files = int(profile["max_files"])
+                if args.max_added_lines is None and profile.get("max_added_lines") is not None:
+                    args.max_added_lines = int(profile["max_added_lines"])
 
         return run_blast_radius(args)
     if args.command == "doctor":
@@ -798,16 +854,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if args.show:
                 profile = ledger.get_profile()
                 lessons = ledger.list_feedback(limit=5)
-                print(json.dumps({"profile": profile, "recent_feedback": lessons}, indent=2))
+                feedback_summary = ledger.get_feedback_summary(limit=5)
+                print(
+                    json.dumps(
+                        {
+                            "profile": profile,
+                            "recent_feedback": lessons,
+                            "feedback_summary": feedback_summary,
+                            "tuning_suggestions": feedback_summary["tuning_suggestions"],
+                        },
+                        indent=2,
+                    )
+                )
                 return 0 if profile is not None else 2
-            profile = {
-                "author": args.author,
-                "max_files": args.max_files,
-                "max_added_lines": args.max_added_lines,
-                "max_callers": args.max_callers,
-                "perf_budget": args.perf_budget,
-                "test_cmd": args.test_cmd,
-            }
+            existing = {} if getattr(args, "replace", False) else (ledger.get_profile() or {})
+            profile = {**_DEFAULT_SETUP_PROFILE, **existing}
+            for key in ("author", "max_files", "max_added_lines", "max_callers", "perf_budget", "test_cmd"):
+                val = getattr(args, key)
+                if val is not None:
+                    profile[key] = val
             ledger.save_profile(profile)
             print(json.dumps({"saved": True, "profile": profile}, indent=2))
             return 0

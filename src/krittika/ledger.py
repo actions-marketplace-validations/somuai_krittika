@@ -54,6 +54,9 @@ class KrittikaLedger:
                 PRIMARY KEY (repo, issue_number)
             );
 
+            CREATE INDEX IF NOT EXISTS idx_issue_claims_expires_at
+                ON issue_claims (expires_at);
+
             CREATE TABLE IF NOT EXISTS repo_circuits (
                 repo TEXT PRIMARY KEY,
                 state TEXT NOT NULL DEFAULT 'CLOSED',
@@ -91,6 +94,9 @@ class KrittikaLedger:
 
             CREATE INDEX IF NOT EXISTS idx_pr_submissions_repo_time
                 ON pr_submissions (repo, submitted_at);
+
+            CREATE INDEX IF NOT EXISTS idx_pr_submissions_submitted_outcome
+                ON pr_submissions (submitted_at, outcome);
 
             CREATE TABLE IF NOT EXISTS user_profiles (
                 profile_id TEXT PRIMARY KEY,
@@ -563,30 +569,24 @@ class KrittikaLedger:
                 (ts,),
             ).fetchone()[0]
         )
-        submissions_24h = int(
-            self._conn.execute(
-                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ?",
-                (day_ago,),
-            ).fetchone()[0]
-        )
-        submissions_30d = int(
-            self._conn.execute(
-                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ?",
-                (month_ago,),
-            ).fetchone()[0]
-        )
-        merged_30d = int(
-            self._conn.execute(
-                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ? AND outcome = 'merged'",
-                (month_ago,),
-            ).fetchone()[0]
-        )
-        closed_unmerged_30d = int(
-            self._conn.execute(
-                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ? AND outcome = 'closed_unmerged'",
-                (month_ago,),
-            ).fetchone()[0]
-        )
+        sub_row = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS submissions_30d,
+                COALESCE(SUM(CASE WHEN submitted_at >= ? THEN 1 ELSE 0 END), 0) AS submissions_24h,
+                COALESCE(SUM(CASE WHEN outcome = 'merged' THEN 1 ELSE 0 END), 0) AS merged_30d,
+                COALESCE(
+                    SUM(CASE WHEN outcome = 'closed_unmerged' THEN 1 ELSE 0 END), 0
+                ) AS closed_unmerged_30d
+            FROM pr_submissions
+            WHERE submitted_at >= ?
+            """,
+            (day_ago, month_ago),
+        ).fetchone()
+        submissions_24h = int(sub_row["submissions_24h"])
+        submissions_30d = int(sub_row["submissions_30d"])
+        merged_30d = int(sub_row["merged_30d"])
+        closed_unmerged_30d = int(sub_row["closed_unmerged_30d"])
         resolved = merged_30d + closed_unmerged_30d
         merge_rate_30d = round(merged_30d / resolved, 4) if resolved > 0 else None
         return {
@@ -676,3 +676,49 @@ class KrittikaLedger:
             (int(limit),),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    def get_feedback_summary(self, *, limit: int = 5) -> dict[str, Any]:
+        """Return aggregate rating, recent lessons, and actionable tuning suggestions."""
+        agg = self._conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_feedback,
+                AVG(rating) AS avg_rating,
+                SUM(CASE WHEN outcome IN ('revised', 'rejected') THEN 1 ELSE 0 END) AS non_accepted_count
+            FROM feedback_events
+            """
+        ).fetchone()
+        total = int(agg["total_feedback"] or 0)
+        avg_rating = round(float(agg["avg_rating"]), 2) if agg["avg_rating"] is not None else None
+        non_accepted = int(agg["non_accepted_count"] or 0)
+        recent = self.list_feedback(limit=limit)
+
+        recent_lessons: list[str] = []
+        seen_lessons: set[str] = set()
+        for item in recent:
+            lesson = str(item.get("lesson", "")).strip()
+            if lesson and lesson not in seen_lessons:
+                seen_lessons.add(lesson)
+                recent_lessons.append(lesson)
+
+        suggestions: list[str] = []
+        if avg_rating is not None and avg_rating < 4.0:
+            suggestions.append(
+                f"Average feedback rating is {avg_rating}/5.0; consider tightening "
+                "max_files/max_added_lines budgets or running fuller regression checks."
+            )
+        if non_accepted > 0:
+            suggestions.append(
+                f"{non_accepted} feedback event(s) had revised/rejected outcomes; "
+                "review recent lessons before opening the next PR."
+            )
+        for lesson in recent_lessons:
+            suggestions.append(f"Apply lesson: {lesson}")
+
+        return {
+            "total_feedback": total,
+            "avg_rating": avg_rating,
+            "non_accepted_count": non_accepted,
+            "recent_lessons": recent_lessons,
+            "tuning_suggestions": suggestions,
+        }

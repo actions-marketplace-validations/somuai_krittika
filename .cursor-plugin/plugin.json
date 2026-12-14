@@ -15,6 +15,14 @@
     "./skills/krittika-why",
     "./skills/krittika-architect",
     "./skills/krittika-arena",
-    "./skills/krittika-scout"
+    "./skills/krittika-scout",
+    "./skills/krittika-onboard",
+    "./skills/krittika-tdd",
+    "./skills/krittika-unslop",
+    "./skills/krittika-blast-radius",
+    "./skills/krittika-principles",
+    "./skills/krittika-statechart",
+    "./skills/krittika-interrogate",
+    "./skills/krittika-formal-verify"
   ]
 }
