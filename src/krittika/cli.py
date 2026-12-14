@@ -682,6 +682,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
     )
 
+    guidelines_cmd = sub.add_parser(
+        "guidelines",
+        help="Inspect repo CONTRIBUTING.md, AGENTS.md, and PR templates (fails closed on external-PR bans).",
+    )
+    guidelines_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Target repository root.")
+    guidelines_cmd.add_argument(
+        "--include-snippets", action="store_true", help="Include leading guideline text snippets in output."
+    )
+
     return parser
 
 
@@ -889,6 +898,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             print(json.dumps({"recorded": True, "recent_feedback": ledger.list_feedback(limit=3)}, indent=2))
             return 0
+    if args.command == "guidelines":
+        from krittika.guidelines import run_guidelines
+
+        return run_guidelines(args)
     return 1
 
 
